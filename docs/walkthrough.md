@@ -517,7 +517,9 @@ python evals/run_evals.py --suite all --check-gold      # free check of trusted 
 
 ## The local model
 
-`.env` points at Ollama with `qwen2.5:7b`, which was already installed. It is free and private (nothing leaves your computer), but slow on a computer without a graphics card: several minutes per question, because the prompt (about 3,500 tokens of schema and examples) must be read by the processor. Ollama must be running (it starts with Windows by default).
+`.env` points at Ollama with `qwen2.5:7b`, which was already installed. It is free and private (nothing leaves your computer), but slow on a computer without a graphics card, because the processor has to read the whole prompt (about 3,000 tokens of schema and examples). Ollama must be running.
+
+The first test run on 20 December 2026 used 6 TPC-H questions (3 simple, 3 moderate). All 6 matched the trusted answers (100% execution accuracy), at zero cost and with no retries needed. The first question took about 4.6 minutes; the rest took under a minute each (87.7 seconds on average). The speed-up comes from Ollama reusing the schema part of the prompt, which is the same for every question on a database. That is why the schema goes in the system message (see llm/prompts.py). Six questions is a small sample: the full 26-question TPC-H set and the harder BIRD questions will show where this model struggles.
 
 A model trained for code usually writes better SQL. `qwen2.5-coder:7b` is a good next step: `ollama pull qwen2.5-coder:7b` (about 4.7 GB), then set `LLM_MODEL=qwen2.5-coder:7b` in `.env`.
 
@@ -555,7 +557,7 @@ Claude will call `list_tables`, `describe_table` and `run_sql` itself. The `ask`
 - The verifier only checks questions that closely match a trusted one; everything else is honestly marked "unverified".
 - Very large schemas would make prompts long; a schema-selection step (pick only relevant tables) would help.
 - Two BIRD trusted queries (518 and 701) take over 60 seconds and are skipped in evals.
-- The local model on CPU is slow; a graphics card, a smaller model or a cloud model is much faster.
+- The local model on CPU is slow: about 4.6 minutes for the first question and under a minute for later ones on the same database. A graphics card or a cloud model is much faster.
 
 ## Ideas for next steps
 
