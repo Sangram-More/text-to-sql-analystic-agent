@@ -148,8 +148,25 @@ The database tools are exposed over the Model Context Protocol:
 | `ask` | The full agent: SQL, rows, answer and verification |
 | `list_golden_queries` | Trusted examples for a database |
 
-**Claude Desktop / Claude Code (local):** add the block in
-`config/claude_desktop_config.example.json` to your Claude Desktop config, or run:
+**Claude Desktop with a Claude Pro plan (no API credits needed).** Claude
+Desktop runs the conversation on your subscription and calls this server's tools
+on your computer, so exploring tables and running read-only SQL costs nothing
+extra. (The `ask` tool runs the project's own agent, which uses the model in
+`.env`, so with Ollama that is free too, just slower.)
+
+1. Install Claude Desktop from https://claude.ai/download and sign in.
+2. In Claude Desktop open **Settings → Developer → Edit Config**. This opens
+   `%APPDATA%\Claude\claude_desktop_config.json`.
+3. Paste the contents of `config/claude_desktop_config.example.json` (if the file
+   already has an `"mcpServers"` block, add the `"text-to-sql"` entry inside it).
+   The `command` must be the full path to the Python that has this project
+   installed; find it with `python -c "import sys; print(sys.executable)"`.
+4. Quit Claude Desktop completely (also from the system tray) and start it again.
+5. In a new chat, the tools menu should list **text-to-sql**. Try: *"Use the
+   text-to-sql tools: which 5 countries' customers placed the most order value in
+   the tpch database? Show the SQL you ran."*
+
+**Claude Code:**
 
 ```powershell
 claude mcp add text-to-sql -- python -m t2s.mcp_server.server
@@ -176,7 +193,7 @@ Change `.env`:
 | Claude (default) | `LLM_PROVIDER=anthropic`, `LLM_MODEL=claude-opus-5-5` | `ant auth login` or `ANTHROPIC_API_KEY` |
 | OpenAI | `LLM_PROVIDER=openai`, `LLM_MODEL=<model>` | `OPENAI_API_KEY`, `pip install -e .[openai]` |
 | Gemini | `LLM_PROVIDER=gemini`, `LLM_MODEL=<model>` | `GEMINI_API_KEY`, `pip install -e .[gemini]` |
-| Local, free | `LLM_PROVIDER=ollama`, `LLM_MODEL=llama3.1` | Ollama running locally |
+| Local, free | `LLM_PROVIDER=ollama`, `LLM_MODEL=qwen2.5:7b` | Ollama running locally; `OLLAMA_NUM_CTX` sets the context window (default 16384) |
 | 100+ others | `LLM_PROVIDER=litellm`, `LLM_MODEL=groq/...` | that provider's key, `pip install -e .[litellm]` |
 
 A request can also pick its own model (`provider` and `model` fields on `/ask`,

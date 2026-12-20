@@ -54,7 +54,7 @@ def test_eval_scoring_with_fake_model(tmp_path, monkeypatch, make_agent):
 
     agent = make_agent(reply)
     monkeypatch.setattr("t2s.agent.orchestrator._agent", agent)
-    monkeypatch.setattr("t2s.llm.factory._cache", {("anthropic", get_settings().llm_model): agent._llm})
+    monkeypatch.setattr("t2s.llm.factory._cache", {(get_settings().llm_provider, get_settings().llm_model): agent._llm})
     assert evals_cli.main(["--suite", "tpch", "--no-record", "--workers", "2"]) == 0
     import json
 

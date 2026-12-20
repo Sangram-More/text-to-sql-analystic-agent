@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "text-to-sql": {
-      "command": "python",
+      "command": "C:\\Users\\Sangram More\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
       "args": ["-m", "t2s.mcp_server.server"]
     }
   }

@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 16000
     llm_base_url: str | None = None  # for OpenAI-compatible servers (Ollama, vLLM, ...)
     anthropic_fallbacks: str = "default"  # server-side refusal fallback; "" turns it off
+    ollama_num_ctx: int = 16384  # context window for local models; raise it for big schemas
 
     # ---- Data ---------------------------------------------------------------
     data_dir: Path = PROJECT_ROOT / "data"

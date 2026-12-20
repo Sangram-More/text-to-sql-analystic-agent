@@ -111,18 +111,57 @@ class OpenAIProvider(LLMProvider):
         )
 
 
-class OllamaProvider(OpenAIProvider):
-    """Free local models through Ollama's OpenAI-compatible endpoint (http://localhost:11434/v1)."""
+class OllamaProvider(LLMProvider):
+    """Free local models through Ollama's native chat API (default http://localhost:11434).
+
+    Uses the native API rather than the OpenAI-compatible one so we can set the
+    context window: Ollama's small default would silently cut off the schema.
+    """
 
     name = "ollama"
 
-    def __init__(self, model: str, max_tokens: int = 16000, base_url: str | None = None, **kw):
-        super().__init__(model, max_tokens, base_url=base_url or "http://localhost:11434/v1", api_key="ollama", **kw)
+    def __init__(self, model: str, max_tokens: int = 16000, base_url: str | None = None,
+                 num_ctx: int = 16384, temperature: float = 0.0, **kw):
+        super().__init__(model, max_tokens, **kw)
+        import httpx
+
+        url = (base_url or "http://localhost:11434").rstrip("/")
+        self.base_url = url[:-3] if url.endswith("/v1") else url
+        self.num_ctx, self.temperature = num_ctx, temperature
+        self._http = httpx.Client(timeout=httpx.Timeout(600.0, connect=5.0))
 
     def generate(self, system, messages, max_tokens=None) -> LLMResponse:
-        r = super().generate(system, messages, max_tokens)
-        r.model = f"ollama/{self.model}"
-        return r
+        import httpx
+
+        body = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, *messages],
+            "stream": False,
+            "options": {
+                "num_ctx": self.num_ctx,
+                "temperature": self.temperature,
+                "num_predict": min(max_tokens or self.max_tokens, 4096),
+            },
+        }
+        start = time.perf_counter()
+        try:
+            r = self._http.post(f"{self.base_url}/api/chat", json=body)
+        except httpx.HTTPError as e:
+            raise LLMError(f"Could not reach Ollama at {self.base_url}. Is it running? ({e})") from e
+        if r.status_code == 404:
+            raise LLMError(f"Ollama has no model '{self.model}'. Run: ollama pull {self.model}")
+        if r.status_code >= 400:
+            raise LLMError(f"Ollama error {r.status_code}: {r.text[:300]}")
+        data = r.json()
+        latency = (time.perf_counter() - start) * 1000
+        return LLMResponse(
+            (data.get("message") or {}).get("content", ""),
+            data.get("prompt_eval_count", 0) or 0,
+            data.get("eval_count", 0) or 0,
+            f"ollama/{self.model}",
+            self.name,
+            latency,
+        )
 
 
 class GeminiProvider(LLMProvider):

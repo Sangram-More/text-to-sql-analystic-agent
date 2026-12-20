@@ -8,7 +8,7 @@ DEFAULT_MODELS = {
     "anthropic": "claude-opus-5-5",
     "openai": "gpt-5",
     "gemini": "gemini-2.5-pro",
-    "ollama": "llama3.1",
+    "ollama": "qwen2.5:7b",
     "litellm": "anthropic/claude-opus-5-5",
 }
 
@@ -35,7 +35,7 @@ def get_provider(provider: str | None = None, model: str | None = None, settings
     elif provider == "openai":
         inst = p.OpenAIProvider(model, s.llm_max_tokens, base_url=s.llm_base_url)
     elif provider == "ollama":
-        inst = p.OllamaProvider(model, s.llm_max_tokens, base_url=s.llm_base_url)
+        inst = p.OllamaProvider(model, s.llm_max_tokens, base_url=s.llm_base_url, num_ctx=s.ollama_num_ctx)
     elif provider == "gemini":
         inst = p.GeminiProvider(model, s.llm_max_tokens)
     else:
