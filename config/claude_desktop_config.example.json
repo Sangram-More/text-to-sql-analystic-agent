@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "text-to-sql": {
+      "command": "python",
+      "args": ["-m", "t2s.mcp_server.server"]
+    }
+  }
+}

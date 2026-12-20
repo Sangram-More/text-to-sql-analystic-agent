@@ -1,0 +1,283 @@
+# Trusted TPC-H questions with SQL checked by hand.
+# The agent uses them as examples, the verifier compares against them, and the
+# eval runner scores the agent on them. Add your own: give each a unique id.
+#
+# Fields: id, db_id, question, sql, difficulty (simple | moderate | challenging),
+#         evidence (optional hint), order_matters (optional, default false)
+queries:
+  - id: tpch-001
+    db_id: tpch
+    difficulty: simple
+    question: How many customers are there?
+    sql: SELECT COUNT(*) AS customers FROM customer
+
+  - id: tpch-002
+    db_id: tpch
+    difficulty: simple
+    question: How many orders were placed in 1995?
+    sql: |
+      SELECT COUNT(*) AS orders FROM orders
+      WHERE o_orderdate >= DATE '1995-01-01' AND o_orderdate < DATE '1996-01-01'
+
+  - id: tpch-003
+    db_id: tpch
+    difficulty: simple
+    question: List all regions.
+    sql: SELECT r_name FROM region ORDER BY r_name
+
+  - id: tpch-004
+    db_id: tpch
+    difficulty: simple
+    question: How many nations are in each region?
+    sql: |
+      SELECT r_name, COUNT(*) AS nations
+      FROM nation JOIN region ON n_regionkey = r_regionkey
+      GROUP BY r_name ORDER BY r_name
+
+  - id: tpch-005
+    db_id: tpch
+    difficulty: simple
+    question: How many customers are in each market segment?
+    sql: |
+      SELECT c_mktsegment, COUNT(*) AS customers
+      FROM customer GROUP BY c_mktsegment ORDER BY c_mktsegment
+
+  - id: tpch-006
+    db_id: tpch
+    difficulty: simple
+    question: What is the average account balance of customers?
+    sql: SELECT ROUND(AVG(c_acctbal), 2) AS avg_balance FROM customer
+
+  - id: tpch-007
+    db_id: tpch
+    difficulty: simple
+    question: What is the first and last order date in the data?
+    sql: SELECT MIN(o_orderdate) AS first_order, MAX(o_orderdate) AS last_order FROM orders
+
+  - id: tpch-008
+    db_id: tpch
+    difficulty: simple
+    question: How many orders are there for each order status?
+    sql: SELECT o_orderstatus, COUNT(*) AS orders FROM orders GROUP BY o_orderstatus ORDER BY o_orderstatus
+
+  - id: tpch-009
+    db_id: tpch
+    difficulty: simple
+    question: How many line items were shipped by each ship mode?
+    sql: SELECT l_shipmode, COUNT(*) AS line_items FROM lineitem GROUP BY l_shipmode ORDER BY l_shipmode
+
+  - id: tpch-010
+    db_id: tpch
+    difficulty: moderate
+    question: What was the total revenue in 1995?
+    evidence: Revenue = l_extendedprice * (1 - l_discount); use the order date.
+    sql: |
+      SELECT ROUND(SUM(l_extendedprice * (1 - l_discount)), 2) AS revenue
+      FROM lineitem JOIN orders ON l_orderkey = o_orderkey
+      WHERE o_orderdate >= DATE '1995-01-01' AND o_orderdate < DATE '1996-01-01'
+
+  - id: tpch-011
+    db_id: tpch
+    difficulty: moderate
+    question: What was the total revenue for each year?
+    evidence: Revenue = l_extendedprice * (1 - l_discount); year of the order date.
+    order_matters: true
+    sql: |
+      SELECT YEAR(o_orderdate) AS year, ROUND(SUM(l_extendedprice * (1 - l_discount)), 2) AS revenue
+      FROM lineitem JOIN orders ON l_orderkey = o_orderkey
+      GROUP BY year ORDER BY year
+
+  - id: tpch-012
+    db_id: tpch
+    difficulty: moderate
+    question: Which 5 countries' customers placed the most order value?
+    evidence: Order value = SUM(o_totalprice).
+    order_matters: true
+    sql: |
+      SELECT n_name, ROUND(SUM(o_totalprice), 2) AS order_value
+      FROM orders JOIN customer ON o_custkey = c_custkey
+      JOIN nation ON c_nationkey = n_nationkey
+      GROUP BY n_name ORDER BY order_value DESC LIMIT 5
+
+  - id: tpch-013
+    db_id: tpch
+    difficulty: moderate
+    question: Who are the top 10 customers by total order value?
+    evidence: Order value = SUM(o_totalprice).
+    order_matters: true
+    sql: |
+      SELECT c_name, ROUND(SUM(o_totalprice), 2) AS order_value
+      FROM orders JOIN customer ON o_custkey = c_custkey
+      GROUP BY c_name ORDER BY order_value DESC LIMIT 10
+
+  - id: tpch-014
+    db_id: tpch
+    difficulty: moderate
+    question: What is the revenue by region?
+    evidence: Revenue = l_extendedprice * (1 - l_discount); region of the customer.
+    sql: |
+      SELECT r_name, ROUND(SUM(l_extendedprice * (1 - l_discount)), 2) AS revenue
+      FROM lineitem
+      JOIN orders ON l_orderkey = o_orderkey
+      JOIN customer ON o_custkey = c_custkey
+      JOIN nation ON c_nationkey = n_nationkey
+      JOIN region ON n_regionkey = r_regionkey
+      GROUP BY r_name ORDER BY r_name
+
+  - id: tpch-015
+    db_id: tpch
+    difficulty: moderate
+    question: How many suppliers are there in each nation of Europe?
+    sql: |
+      SELECT n_name, COUNT(*) AS suppliers
+      FROM supplier JOIN nation ON s_nationkey = n_nationkey
+      JOIN region ON n_regionkey = r_regionkey
+      WHERE r_name = 'EUROPE'
+      GROUP BY n_name ORDER BY n_name
+
+  - id: tpch-016
+    db_id: tpch
+    difficulty: moderate
+    question: What is the average order value for each order priority?
+    sql: |
+      SELECT o_orderpriority, ROUND(AVG(o_totalprice), 2) AS avg_order_value
+      FROM orders GROUP BY o_orderpriority ORDER BY o_orderpriority
+
+  - id: tpch-017
+    db_id: tpch
+    difficulty: moderate
+    question: What share of line items were returned?
+    evidence: Returned means l_returnflag = 'R'. Give a percentage.
+    sql: |
+      SELECT ROUND(100.0 * SUM(CASE WHEN l_returnflag = 'R' THEN 1 ELSE 0 END) / COUNT(*), 2) AS pct_returned
+      FROM lineitem
+
+  - id: tpch-018
+    db_id: tpch
+    difficulty: moderate
+    question: Which 5 part brands have the highest total revenue?
+    evidence: Revenue = l_extendedprice * (1 - l_discount).
+    order_matters: true
+    sql: |
+      SELECT p_brand, ROUND(SUM(l_extendedprice * (1 - l_discount)), 2) AS revenue
+      FROM lineitem JOIN part ON l_partkey = p_partkey
+      GROUP BY p_brand ORDER BY revenue DESC LIMIT 5
+
+  - id: tpch-019
+    db_id: tpch
+    difficulty: moderate
+    question: How many customers have never placed an order?
+    sql: |
+      SELECT COUNT(*) AS customers_without_orders
+      FROM customer c
+      WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.o_custkey = c.c_custkey)
+
+  - id: tpch-020
+    db_id: tpch
+    difficulty: moderate
+    question: What is the average number of days between order date and ship date?
+    sql: |
+      SELECT ROUND(AVG(l_shipdate - o_orderdate), 2) AS avg_days_to_ship
+      FROM lineitem JOIN orders ON l_orderkey = o_orderkey
+
+  - id: tpch-021
+    db_id: tpch
+    difficulty: challenging
+    question: >-
+      Pricing summary: for line items shipped on or before 1998-09-02, show by return flag and line
+      status the total quantity, total base price, total discounted price, total charge and order count.
+    evidence: Discounted price = l_extendedprice * (1 - l_discount); charge = discounted price * (1 + l_tax). This is TPC-H query 1.
+    order_matters: true
+    sql: |
+      SELECT l_returnflag, l_linestatus,
+             SUM(l_quantity) AS sum_qty,
+             ROUND(SUM(l_extendedprice), 2) AS sum_base_price,
+             ROUND(SUM(l_extendedprice * (1 - l_discount)), 2) AS sum_disc_price,
+             ROUND(SUM(l_extendedprice * (1 - l_discount) * (1 + l_tax)), 2) AS sum_charge,
+             COUNT(*) AS count_order
+      FROM lineitem
+      WHERE l_shipdate <= DATE '1998-09-02'
+      GROUP BY l_returnflag, l_linestatus
+      ORDER BY l_returnflag, l_linestatus
+
+  - id: tpch-022
+    db_id: tpch
+    difficulty: challenging
+    question: >-
+      Which 10 unshipped orders in the BUILDING segment have the highest revenue, for orders placed
+      before 1995-03-15 with line items shipped after that date?
+    evidence: Revenue = SUM(l_extendedprice * (1 - l_discount)). This is TPC-H query 3.
+    order_matters: true
+    sql: |
+      SELECT l_orderkey, ROUND(SUM(l_extendedprice * (1 - l_discount)), 2) AS revenue, o_orderdate, o_shippriority
+      FROM customer JOIN orders ON c_custkey = o_custkey
+      JOIN lineitem ON l_orderkey = o_orderkey
+      WHERE c_mktsegment = 'BUILDING'
+        AND o_orderdate < DATE '1995-03-15'
+        AND l_shipdate > DATE '1995-03-15'
+      GROUP BY l_orderkey, o_orderdate, o_shippriority
+      ORDER BY revenue DESC, o_orderdate
+      LIMIT 10
+
+  - id: tpch-023
+    db_id: tpch
+    difficulty: challenging
+    question: What was the revenue of each Asian nation in 1994, from customers and suppliers in the same nation?
+    evidence: Revenue = l_extendedprice * (1 - l_discount); customer and supplier share a nation. This is TPC-H query 5.
+    order_matters: true
+    sql: |
+      SELECT n_name, ROUND(SUM(l_extendedprice * (1 - l_discount)), 2) AS revenue
+      FROM customer
+      JOIN orders ON c_custkey = o_custkey
+      JOIN lineitem ON l_orderkey = o_orderkey
+      JOIN supplier ON l_suppkey = s_suppkey AND c_nationkey = s_nationkey
+      JOIN nation ON s_nationkey = n_nationkey
+      JOIN region ON n_regionkey = r_regionkey
+      WHERE r_name = 'ASIA'
+        AND o_orderdate >= DATE '1994-01-01' AND o_orderdate < DATE '1995-01-01'
+      GROUP BY n_name
+      ORDER BY revenue DESC
+
+  - id: tpch-024
+    db_id: tpch
+    difficulty: challenging
+    question: >-
+      How much extra revenue would have come in 1994 from line items with a discount between 0.05 and
+      0.07 and quantity under 24, if those discounts had not been given?
+    evidence: Extra revenue = SUM(l_extendedprice * l_discount); use the ship date. This is TPC-H query 6.
+    sql: |
+      SELECT ROUND(SUM(l_extendedprice * l_discount), 2) AS revenue
+      FROM lineitem
+      WHERE l_shipdate >= DATE '1994-01-01' AND l_shipdate < DATE '1995-01-01'
+        AND l_discount BETWEEN 0.05 AND 0.07
+        AND l_quantity < 24
+
+  - id: tpch-025
+    db_id: tpch
+    difficulty: challenging
+    question: Which supplier nation earned the most revenue in 1996, and how much?
+    evidence: Revenue = l_extendedprice * (1 - l_discount); nation of the supplier; use the ship date.
+    sql: |
+      SELECT n_name, ROUND(SUM(l_extendedprice * (1 - l_discount)), 2) AS revenue
+      FROM lineitem
+      JOIN supplier ON l_suppkey = s_suppkey
+      JOIN nation ON s_nationkey = n_nationkey
+      WHERE l_shipdate >= DATE '1996-01-01' AND l_shipdate < DATE '1997-01-01'
+      GROUP BY n_name ORDER BY revenue DESC LIMIT 1
+
+  - id: tpch-026
+    db_id: tpch
+    difficulty: challenging
+    question: What is the month-over-month growth in order count during 1997?
+    evidence: Compare each month's order count with the previous month's, as a percentage.
+    order_matters: true
+    sql: |
+      WITH m AS (
+        SELECT MONTH(o_orderdate) AS month, COUNT(*) AS orders
+        FROM orders
+        WHERE o_orderdate >= DATE '1997-01-01' AND o_orderdate < DATE '1998-01-01'
+        GROUP BY month
+      )
+      SELECT month, orders,
+             ROUND(100.0 * (orders - LAG(orders) OVER (ORDER BY month)) / LAG(orders) OVER (ORDER BY month), 2) AS growth_pct
+      FROM m ORDER BY month

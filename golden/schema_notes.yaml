@@ -1,0 +1,40 @@
+# Plain-English notes on what tables and columns mean. The schema context builder
+# adds these to the prompt so the model does not have to guess.
+# BIRD databases get their notes from the CSVs in database_description/ instead.
+tpch:
+  _database: >-
+    A wholesale supplier. Customers in 25 nations (5 regions) place orders; each order has
+    line items for parts bought from suppliers. Orders run from 1992-01-01 to 1998-08-02.
+    Revenue for a line item is l_extendedprice * (1 - l_discount). Names look like
+    'Customer#000000001'.
+  region:
+    _table: World regions (5 rows).
+    r_name: AFRICA, AMERICA, ASIA, EUROPE, MIDDLE EAST
+  nation:
+    _table: Countries (25 rows), each in one region.
+    n_name: Country name in upper case, e.g. 'GERMANY', 'UNITED STATES'
+  customer:
+    c_acctbal: Account balance in dollars (can be negative)
+    c_mktsegment: Market segment, one of AUTOMOBILE, BUILDING, FURNITURE, HOUSEHOLD, MACHINERY
+  supplier:
+    s_acctbal: Supplier account balance in dollars
+  part:
+    p_type: Three words, e.g. 'STANDARD POLISHED BRASS'; the last word is the material
+    p_brand: Brand like 'Brand#13'
+    p_container: Container like 'SM CASE', 'LG BOX'
+    p_retailprice: List price in dollars
+  partsupp:
+    _table: Which supplier sells which part, its available quantity and its cost.
+    ps_supplycost: Cost to the supplier per unit
+  orders:
+    o_orderstatus: "F = fulfilled, O = open, P = partially fulfilled"
+    o_totalprice: Total value of the order in dollars
+    o_orderpriority: 1-URGENT, 2-HIGH, 3-MEDIUM, 4-NOT SPECIFIED, 5-LOW
+  lineitem:
+    _table: One line of an order (6 million rows). Join to orders on l_orderkey.
+    l_extendedprice: Quantity times part price, before discount
+    l_discount: Fraction between 0.00 and 0.10
+    l_tax: Fraction between 0.00 and 0.08
+    l_returnflag: "R = returned, A = accepted, N = not yet known"
+    l_linestatus: "F = shipped (finished), O = open"
+    l_shipmode: AIR, FOB, MAIL, RAIL, REG AIR, SHIP, TRUCK

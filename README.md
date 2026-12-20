@@ -1,0 +1,227 @@
+# Verified Text-to-SQL Analytics Agent
+
+Ask a question in plain English and get back an answer, **the SQL that ran**, the
+result rows, and a **verification badge** that says whether the answer matches a
+trusted query. Everything is **read-only**: the agent cannot change the data.
+
+The same agent is available four ways: a Streamlit web page, a FastAPI web API,
+an **MCP server** that Claude or any other AI agent can use as a tool, and an
+eval runner that reports **execution accuracy, cost per query and failure types**.
+The model that writes the SQL is swappable (Claude, OpenAI, Gemini, a local
+Ollama model, or anything LiteLLM supports) by changing one line in `.env`.
+
+```
+ Streamlit UI ─┐                       ┌─ Schema context ─┐
+ Any app ──────┼─ FastAPI ─┐           │  Golden retriever│      ┌─ SQL guard (sqlglot)
+               │           ├─ Agent ───┤  SQL generator ──┼──────┤  one SELECT, LIMIT,
+ Claude, other ┴─ MCP ─────┘  orches-  │  Verifier        │      │  no files/network
+ AI agents        server      trator   │  Answer writer   │      └─ Read-only executor
+                                       └─ Metrics recorder┘          (timeout)
+                                              │                         │
+                                 LLM provider layer              tpch.duckdb + 11 BIRD
+                     (Anthropic, OpenAI, Gemini, Ollama, LiteLLM)  SQLite databases
+```
+
+## Quick start (Windows PowerShell)
+
+```powershell
+cd D:\Projects\text-to-sql-analytics-agent
+pip install -e .[dev]
+copy .env.example .env
+```
+
+Sign in to the model provider. For Claude, the simplest is a browser sign-in with
+Anthropic's `ant` CLI (a Claude Console account, separate from claude.ai; usage is
+billed to that Console organization):
+
+```powershell
+ant auth login
+```
+
+Or put `ANTHROPIC_API_KEY=...` in `.env`. For other providers see
+[Switching models](#switching-models).
+
+Then start the pieces, each in its own terminal:
+
+```powershell
+uvicorn t2s.api.main:app --port 8000
+```
+```powershell
+streamlit run src/t2s/ui/app.py
+```
+
+Open http://localhost:8501 to ask questions, and http://127.0.0.1:8000/docs to try
+the API by clicking. The web page also works without the API running: it then
+calls the agent directly.
+
+Check everything works without spending anything:
+
+```powershell
+python -m pytest
+```
+```powershell
+python evals/run_evals.py --suite all --check-gold
+```
+
+## The data
+
+Both datasets are in `data/` (see `data/README.md` for samples).
+
+| db_id | What it is | Engine |
+|---|---|---|
+| `tpch` | TPC-H wholesale supplier, 8 tables, 6M line items, 1992-1998 | DuckDB |
+| `california_schools`, `formula_1`, `financial`, ... (11) | BIRD dev set: real, messy databases with 1,534 trusted question + SQL pairs | SQLite |
+
+BIRD's trusted SQL is written for SQLite, so the BIRD databases are opened with
+Python's built-in `sqlite3` (read-only) rather than through DuckDB. DuckDB treats
+some SQL differently (for example `5 / 2` is `2` in SQLite and `2.5` in DuckDB),
+which would mark correct answers wrong. Postgres is supported too: set
+`POSTGRES_DSN` and `pip install -e .[postgres]`.
+
+## How a question is answered
+
+1. **Schema context**: table and column names, types, keys, sample values and
+   column notes (`golden/schema_notes.yaml` for TPC-H, BIRD's description CSVs).
+2. **Golden retriever**: the 3 most similar trusted questions (BM25 keyword search,
+   no API needed) go into the prompt as examples.
+3. **SQL generator**: the model writes one query. If it fails, the error goes back
+   to the model to fix, up to 3 tries. An empty result gets one more look too.
+4. **Safety layer**: the SQL guard parses the query with `sqlglot` and allows only
+   a single SELECT/WITH/UNION, blocks file and network functions (`read_csv`,
+   `glob`, `load_extension`, ...) and adds a LIMIT. The query then runs on a
+   connection that is read-only at the database level (DuckDB with external access
+   off; SQLite in `mode=ro` with an authorizer that only allows reads) with a
+   timeout. Either wall alone stops writes.
+5. **Verifier**: if a trusted question asks the same thing (text similarity ≥ 0.85),
+   its SQL runs too and the results are compared, ignoring row order, column order
+   and rounding. The badge is **verified**, **differs** or **unverified**.
+6. **Answer writer**: one to three plain-English sentences from the rows.
+7. **Metrics**: tokens, dollar cost, latency, success and failure type go to
+   `metrics/metrics.sqlite`.
+
+## Trusted queries
+
+- `golden/queries.yaml`: 26 hand-checked TPC-H questions, from simple counts to
+  TPC-H queries 1, 3, 5 and 6. Add your own; each needs a unique `id`. Set
+  `order_matters: true` when the order of rows is part of the answer.
+- BIRD `dev.json`: 1,534 pairs, loaded automatically.
+
+`python evals/run_evals.py --suite all --check-gold` runs every trusted query
+through the guard and databases with no model involved. On 2026-12-20 all 26
+TPC-H and 1,532 of 1,534 BIRD queries ran; `bird-518` and `bird-701` take longer
+than 60 seconds and are skipped.
+
+## Evals: accuracy, cost and failures
+
+```powershell
+python evals/run_evals.py --suite tpch
+python evals/run_evals.py --suite bird --limit 100 --seed 7
+python evals/run_evals.py --suite bird --db formula_1 --difficulty simple
+python evals/run_evals.py --suite bird --limit 100 --no-evidence
+python evals/run_evals.py --suite bird --limit 100 --provider openai --model gpt-5
+```
+
+Each run writes `reports/<time>_<suite>_<model>.md` and `.json` with execution
+accuracy overall and by difficulty and database, average and p95 cost and latency,
+token counts, a failure-type breakdown and the first failures with both SQL
+queries side by side. Runs are also recorded in the metrics store, so the
+dashboard can plot accuracy against cost across models.
+
+During evals the question being graded is never shown to the model as an example.
+BIRD answers are scored with BIRD's official rule (same set of rows), so scores
+are comparable with the public leaderboard, which uses the hints by default.
+A full BIRD run is 1,534 questions; start with `--limit` to see the cost per
+question first.
+
+Failure types: `llm_error`, `refusal`, `no_sql`, `guard_rejected`, `syntax_error`,
+`schema_error`, `execution_error`, `timeout`, `empty_result`, `wrong_result`.
+
+## MCP server
+
+The database tools are exposed over the Model Context Protocol:
+
+| Tool | What it does |
+|---|---|
+| `list_databases` | Databases and what they hold |
+| `list_tables`, `describe_table`, `get_schema` | Explore the schema |
+| `run_sql` | Run one guarded, read-only query |
+| `ask` | The full agent: SQL, rows, answer and verification |
+| `list_golden_queries` | Trusted examples for a database |
+
+**Claude Desktop / Claude Code (local):** add the block in
+`config/claude_desktop_config.example.json` to your Claude Desktop config, or run:
+
+```powershell
+claude mcp add text-to-sql -- python -m t2s.mcp_server.server
+```
+
+**Remote (HTTP), for the live website or other agents:**
+
+```powershell
+$env:MCP_API_KEY = "choose-a-long-random-key"
+python -m t2s.mcp_server.server --http --port 8765
+```
+
+Clients connect to `http://<host>:8765/mcp` with the header
+`Authorization: Bearer <key>`. The server refuses to listen on a public address
+without a key.
+
+## Switching models
+
+The agent only talks to the `LLMProvider` interface in `src/t2s/llm/base.py`.
+Change `.env`:
+
+| Provider | `.env` | Credentials |
+|---|---|---|
+| Claude (default) | `LLM_PROVIDER=anthropic`, `LLM_MODEL=claude-opus-5-5` | `ant auth login` or `ANTHROPIC_API_KEY` |
+| OpenAI | `LLM_PROVIDER=openai`, `LLM_MODEL=<model>` | `OPENAI_API_KEY`, `pip install -e .[openai]` |
+| Gemini | `LLM_PROVIDER=gemini`, `LLM_MODEL=<model>` | `GEMINI_API_KEY`, `pip install -e .[gemini]` |
+| Local, free | `LLM_PROVIDER=ollama`, `LLM_MODEL=llama3.1` | Ollama running locally |
+| 100+ others | `LLM_PROVIDER=litellm`, `LLM_MODEL=groq/...` | that provider's key, `pip install -e .[litellm]` |
+
+A request can also pick its own model (`provider` and `model` fields on `/ask`,
+or the Model box on the web page). Add each model's price to
+`config/model_prices.yaml` so cost per query stays right. For Claude, the agent
+uses adaptive thinking with `LLM_EFFORT` (default `medium`) and turns on the
+API's server-side fallback, which re-runs a declined request on another model;
+set `ANTHROPIC_FALLBACKS=` to turn that off.
+
+## API
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/health` | Status, databases, configured model |
+| GET | `/databases` | Database list |
+| GET | `/schema?db_id=tpch` | Tables, columns, samples, keys |
+| POST | `/ask` | `{"question": "...", "db_id": "tpch"}` → answer, SQL, rows, verification, cost |
+| POST | `/sql` | `{"sql": "SELECT ..."}` → rows (guarded, read-only) |
+| GET | `/golden` | Trusted queries |
+| GET | `/metrics` | Accuracy, cost, latency, failure types |
+| GET | `/metrics/runs`, `/metrics/evals` | Raw rows and eval runs |
+
+Set `API_KEY` in `.env` to require an `X-API-Key` header.
+
+## Project layout
+
+```
+config/          model_prices.yaml, claude_desktop_config.example.json
+data/            datasets (not in git)
+evals/           run_evals.py
+golden/          queries.yaml (trusted TPC-H queries), schema_notes.yaml
+reports/         eval reports
+src/t2s/
+  config.py      settings from .env
+  db/            base.py, duckdb_db.py, sqlite_db.py, postgres_db.py, registry.py
+  guard/         sql_guard.py
+  schema/        context.py
+  golden/        store.py, retriever.py
+  llm/           base.py, providers.py, factory.py, prompts.py, fake.py
+  verify/        verifier.py
+  metrics/       store.py, cost.py, failure_types.py
+  agent/         orchestrator.py
+  api/           main.py      (FastAPI)
+  mcp_server/    server.py    (MCP)
+  ui/            app.py, pages/1_Dashboard.py
+  evals_cli.py   eval runner
+tests/           64 tests, run with no API key (a scripted fake model stands in)
+```
