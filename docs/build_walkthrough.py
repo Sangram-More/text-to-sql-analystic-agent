@@ -131,6 +131,27 @@ def md_to_story(md: str) -> list:
                 block.append(lines[i])
                 i += 1
             story.append(Preformatted("\n".join(block), S["code"]))
+        elif line.startswith("|"):
+            flush()
+            rows = []
+            while i < len(lines) and lines[i].startswith("|"):
+                cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+                if not all(re.fullmatch(r":?-+:?", c) for c in cells):
+                    rows.append(cells)
+                i += 1
+            i -= 1
+            th = ParagraphStyle("th", parent=S["body"], fontName=BOLD, fontSize=9.5, leading=12, spaceAfter=0)
+            td = ParagraphStyle("td", parent=S["body"], fontSize=9.5, leading=12, spaceAfter=0)
+            data = [[Paragraph(inline(c), th if r == 0 else td) for c in row] for r, row in enumerate(rows)]
+            t = Table(data, hAlign="LEFT", repeatRows=1)
+            t.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), CODE_BG),
+                ("LINEBELOW", (0, 0), (-1, 0), 0.8, INK),
+                ("LINEBELOW", (0, 1), (-1, -1), 0.3, colors.HexColor("#cbd2d9")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ]))
+            story += [t, Spacer(1, 6)]
         elif line.startswith("# "):
             flush()
             if first_h1:  # document title
