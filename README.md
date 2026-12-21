@@ -1,5 +1,7 @@
 # Verified Text-to-SQL Analytics Agent
 
+[![CI](https://github.com/Sangram-More/text-to-sql-analystic-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Sangram-More/text-to-sql-analystic-agent/actions/workflows/ci.yml)
+
 Ask a question in plain English and get back an answer, **the SQL that ran**, the
 result rows, and a **verification badge** that says whether the answer matches a
 trusted query. Everything is **read-only**: the agent cannot change the data.
@@ -39,7 +41,9 @@ ant auth login
 ```
 
 Or put `ANTHROPIC_API_KEY=...` in `.env`. For other providers see
-[Switching models](#switching-models).
+[Switching models](#switching-models). To run free on your own computer instead,
+install [Ollama](https://ollama.com), run `ollama pull qwen2.5:7b`, and set
+`LLM_PROVIDER=ollama` and `LLM_MODEL=qwen2.5:7b` in `.env`.
 
 Then start the pieces, each in its own terminal:
 
@@ -110,6 +114,71 @@ which would mark correct answers wrong. Postgres is supported too: set
 through the guard and databases with no model involved. On 2026-12-20 all 26
 TPC-H and 1,532 of 1,534 BIRD queries ran; `bird-518` and `bird-701` take longer
 than 60 seconds and are skipped.
+
+## Results
+
+Measured on 21 December 2026 with the free local model `qwen2.5:7b` (Ollama, CPU only,
+no graphics card), hints on, one question at a time:
+
+| Benchmark | Questions | Execution accuracy | Cost per query | Avg latency | p95 latency |
+|---|---:|---:|---:|---:|---:|
+| TPC-H (trusted set) | 26 | **76.9%** | $0 | 92 s | 190 s |
+| BIRD dev, random sample (seed 42) | 50 | **60.0%** | $0 | 146 s | 602 s |
+
+By difficulty, TPC-H scored 100% on simple, 82% on moderate and 33% on challenging
+questions; BIRD scored 65%, 64% and 20%. On BIRD, 16 misses were wrong results, 3 were
+the model timing out on the CPU and 1 was a SQL error. Full reports, with every failed
+question and its SQL: [docs/results/](docs/results/). Reproduce with:
+
+```powershell
+python evals/run_evals.py --suite bird --limit 50 --seed 42 --workers 1
+python evals/run_evals.py --suite tpch --workers 1
+```
+
+Latency is high because a 7B model reads a 3,000-token prompt on a CPU; with a cloud
+model or a graphics card the same questions take seconds. Change `LLM_PROVIDER` and
+`LLM_MODEL` to compare models on the same questions.
+
+## Run with Docker
+
+```powershell
+docker compose up -d
+```
+
+This starts Ollama, downloads the model once (`qwen2.5:7b`, or `LLM_MODEL` from
+`.env`) and starts the API (http://localhost:8000/docs), the web page
+(http://localhost:8501) and, if `MCP_API_KEY` is set, the MCP server
+(http://localhost:8765/mcp). The image builds its own TPC-H data. To include the
+BIRD databases, keep them in `data/bird/`; they are mounted read-only.
+
+## Live demo on Hugging Face Spaces (free)
+
+`deploy/huggingface/` holds an all-in-one image (Ollama with the small
+`qwen2.5-coder:1.5b` model, API, MCP and web page behind nginx on port 7860)
+for a free Docker Space (2 CPUs, 16 GB). One-time setup:
+
+1. On huggingface.co, create a **Space** with the **Docker** SDK (blank template).
+2. Create an access token with **write** permission (Settings, Access Tokens).
+3. In this GitHub repository, under Settings, Secrets and variables, Actions, add
+   the secret `HF_TOKEN` (the token) and the variable `HF_SPACE`
+   (`<hf-username>/<space-name>`).
+4. Run the **Deploy to Hugging Face Space** workflow from the Actions tab. After
+   that, every push to `main` redeploys.
+5. Optional: add a Space secret `MCP_API_KEY` to turn on the public `/mcp` endpoint.
+
+On the Space, the web page is at the root, the API docs at `/api/docs`, and
+`/ask` is limited to 10 requests per minute per visitor. Free Spaces sleep after
+two days without visitors and wake on the next visit.
+
+## Continuous integration
+
+Every push and pull request runs `.github/workflows/ci.yml` on GitHub:
+
+- **test**: builds TPC-H with `scripts/make_tpch.py` (cached), runs the unit tests
+  (BIRD-only tests are skipped there) and checks that every trusted TPC-H query runs.
+- **docker**: builds both Docker images.
+- **eval**: installs Ollama, pulls `qwen2.5-coder:1.5b` and runs 6 TPC-H questions
+  with a quality gate (`--min-accuracy 0.4`). The report appears on the run page.
 
 ## Evals: accuracy, cost and failures
 

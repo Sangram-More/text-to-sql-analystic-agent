@@ -9,7 +9,8 @@ This guide explains every file in the project, what each piece of code does and 
 - **Part 3** walks through every file, in the order the system is built: settings, databases, safety, schema, trusted queries, models, verification, metrics, the agent, and then the ways in (API, MCP, web page, evals).
 - **Part 4** explains the tests.
 - **Part 5** covers how to run it, switch models and connect Claude Desktop.
-- **Part 6** lists the main design decisions, their trade-offs and what to build next.
+- **Part 6** covers deployment (Docker and a free public host), automated testing on GitHub (CI) and the published eval results.
+- **Part 7** lists the main design decisions, their trade-offs and what to build next.
 - **Appendix** has the full source code.
 
 # Part 1. The big picture
@@ -169,7 +170,7 @@ This guide (`walkthrough.md`), the script that turns it into a PDF (`build_walkt
 
 **Purpose:** one `Settings` object that every module reads, instead of scattered constants.
 
-- `PROJECT_ROOT` is computed from this file's location (two folders up), so paths like `data/tpch.duckdb` work no matter which folder you start Python from.
+- `PROJECT_ROOT` is computed from this file's location (two folders up), so paths like `data/tpch.duckdb` work no matter which folder you start Python from. The environment variable `T2S_HOME` can override it; the Docker images set it to `/app`.
 - `class Settings(BaseSettings)` uses **pydantic-settings**. Each attribute has a type and a default. When created, it reads matching environment variables and the `.env` file automatically: `LLM_MODEL=qwen2.5:7b` in `.env` fills `llm_model`. Types are checked, so `MAX_ROWS=abc` fails loudly at startup instead of causing a strange error later.
 - The groups:
   - **LLM provider layer**: `llm_provider`, `llm_model`, `llm_effort` (how hard Claude thinks), `llm_max_tokens`, `llm_base_url`, `anthropic_fallbacks`, `ollama_num_ctx`.
@@ -177,7 +178,7 @@ This guide (`walkthrough.md`), the script that turns it into a PDF (`build_walkt
   - **Safety**: `max_rows` (1000) and `query_timeout_s` (30).
   - **Agent**: `max_sql_attempts` (3), `num_examples` (3), `verify_match_threshold` (0.85).
   - **Stores**: where the golden YAML, notes, prices, metrics database and reports live.
-  - **Interfaces**: hosts, ports and optional API keys for FastAPI and MCP, and the URL the web page uses to reach the API.
+  - **Interfaces**: hosts, ports and optional API keys for FastAPI and MCP, `rate_limit_per_minute` for a public demo, and the URL the web page uses to reach the API.
 - `get_settings()` is wrapped in `@lru_cache`, so the file is read once and everyone shares the same object.
 
 ## src/t2s/db/: talking to databases
@@ -407,6 +408,7 @@ This file connects everything. Read Part 2 alongside it.
 **Purpose:** let any program use the agent over HTTP.
 
 - `require_key()`: if `API_KEY` is set, every protected route needs the header `X-API-Key`. Used with `Depends(...)`, which FastAPI runs before the route.
+- `rate_limit()`: an optional limit on how often one visitor can call `/ask` and `/sql`, for a public demo. It keeps, per client address, the times of their requests in the last minute (a "sliding window"); one more than `RATE_LIMIT_PER_MINUTE` gets HTTP 429 "Too many requests". Behind a proxy the real address comes from the `X-Forwarded-For` header. It is off unless the setting is above zero.
 - `AskRequest` and `SQLRequest`: **pydantic models** describing the JSON body. FastAPI validates it automatically: an empty question gets a clear 422 error without your code running. `Field(...)` adds limits and examples that appear in the docs.
 - Routes:
   - `GET /health`: status, databases, configured model, number of trusted queries.
@@ -480,6 +482,8 @@ Streamlit turns files in `pages/` into extra pages. This one shows:
   4. Compares the results and sets `wrong_result` if they differ.
 - `summarize()`: accuracy overall, by difficulty and by database, failure counts, cost (total, average, p95), latency, tokens and average attempts.
 - `write_reports()`: a JSON file with every detail and a Markdown report with tables, the first failures with both SQL queries side by side, and the skipped questions.
+- `--min-accuracy`: a **quality gate**. If accuracy ends up below the number, the program exits with code 1, which marks a CI run as failed. On GitHub, the Markdown report is also written to the run's summary page (the `GITHUB_STEP_SUMMARY` file).
+- Questions are sorted by database before running, so a local model can keep reusing the cached schema part of the prompt instead of re-reading a different schema for every question.
 - `main()`: reads the command-line options (`argparse`), runs the questions in parallel threads (`ThreadPoolExecutor`), prints a line per question, records each in the metrics store with the run id, and prints where the reports are.
 
 **Why parallel threads:** most time is spent waiting on the model, so running 4 questions at once makes cloud evals about 4 times faster. For a local model on a CPU, use `--workers 1`, since the computer can only run one at a time anyway.
@@ -488,14 +492,14 @@ Streamlit turns files in `pages/` into extra pages. This one shows:
 
 # Part 4. The tests
 
-Run them with `python -m pytest`. All 64 pass with no API key and no model, using the scripted `FakeProvider`.
+Run them with `python -m pytest`. All 65 pass with no API key and no model, using the scripted `FakeProvider`. When the BIRD databases are not on disk (for example on GitHub's CI machines), the 4 tests that need them are skipped automatically: `conftest.py` defines `HAS_BIRD` and a `requires_bird` marker for that.
 
 - **tests/conftest.py**: shared helpers: `sql_reply()` wraps SQL in a ```sql block; the `metrics` fixture gives each test its own temporary metrics database; `make_agent` builds an agent with scripted replies.
 - **tests/test_guard.py**: 6 queries that must pass and 16 that must be blocked (DROP, DELETE, two statements, ATTACH, COPY, PRAGMA, SET, `read_csv`, reading a file by name, `glob`, `load_extension`, empty), the LIMIT rule and the SQLite dialect.
 - **tests/test_db.py**: TPC-H tables, truncation, that the guard runs first, that the DuckDB connection itself refuses writes and file reads even when the guard is skipped, the timeout, that SQLite refuses writes, ATTACH and PRAGMA, that SQLite keeps SQLite's maths (`5 / 2 = 2`), BIRD descriptions and unknown databases.
 - **tests/test_verifier_retriever.py**: the comparison rules (rounding, order, column order, row counts, nulls), BIRD's set rule, that all 1,534 BIRD questions load with unique ids, and that the retriever finds the right examples and exact matches and rejects unrelated questions.
 - **tests/test_agent.py**: retry after a schema error ending in "verified"; a wrong answer flagged "differs"; "unverified" for new questions; a DROP blocked three times; replies with no SQL; the extra look after an empty result; refusals; that examples appear in the prompt and can be excluded; a BIRD question.
-- **tests/test_api.py**: health, `/ask`, input validation, `/sql` blocking DROP, schema and metrics, and the API key.
+- **tests/test_api.py**: health, `/ask`, input validation, `/sql` blocking DROP, schema and metrics, the API key, and the rate limit (two requests pass, the third gets 429).
 - **tests/test_mcp.py**: the tool list, `run_sql` guarded, schema tools, calling a tool through the server, and the bearer key on HTTP.
 - **tests/test_llm_and_evals.py**: unknown provider, prices, SQL extraction, error classification, the free trusted-SQL check, and a full eval scored with a fake model that is right except on revenue questions, checking that accuracy and failure counts come out right.
 
@@ -519,9 +523,13 @@ python evals/run_evals.py --suite all --check-gold      # free check of trusted 
 
 `.env` points at Ollama with `qwen2.5:7b`, which was already installed. It is free and private (nothing leaves your computer), but slow on a computer without a graphics card, because the processor has to read the whole prompt (about 3,000 tokens of schema and examples). Ollama must be running.
 
-The first test run on 20 December 2026 used 6 TPC-H questions (3 simple, 3 moderate). All 6 matched the trusted answers (100% execution accuracy), at zero cost and with no retries needed. The first question took about 4.6 minutes; the rest took under a minute each (87.7 seconds on average). The speed-up comes from Ollama reusing the schema part of the prompt, which is the same for every question on a database. That is why the schema goes in the system message (see llm/prompts.py). Six questions is a small sample: the full 26-question TPC-H set and the harder BIRD questions will show where this model struggles.
+The first test run on 20 December 2026 used 6 TPC-H questions (3 simple, 3 moderate). All 6 matched the trusted answers (100% execution accuracy), at zero cost and with no retries needed. The first question took about 4.6 minutes; the rest took under a minute each (87.7 seconds on average). The speed-up comes from Ollama reusing the schema part of the prompt, which is the same for every question on a database. That is why the schema goes in the system message (see llm/prompts.py). Six questions is a small sample; the larger runs in Part 6 (all 26 TPC-H questions and 50 BIRD questions) show where this model struggles.
 
 A model trained for code usually writes better SQL. `qwen2.5-coder:7b` is a good next step: `ollama pull qwen2.5-coder:7b` (about 4.7 GB), then set `LLM_MODEL=qwen2.5-coder:7b` in `.env`.
+
+## With Docker instead
+
+If Docker Desktop is installed, `docker compose up -d` starts everything (Ollama, the model download, the API, the web page and, when `MCP_API_KEY` is set, the MCP server) without installing Python. Part 6 explains each file.
 
 ## Switching to Claude or another model later
 
@@ -539,7 +547,126 @@ Claude Desktop uses your subscription for the conversation and calls the MCP too
 
 Claude will call `list_tables`, `describe_table` and `run_sql` itself. The `ask` tool runs the project's own agent, which uses the model in `.env` (Ollama, so it is free but slow).
 
-# Part 6. Design decisions, trade-offs and next steps
+# Part 6. Deployment, automated testing and published results
+
+These three upgrades turn the project from "works on my computer" into something other people can try, trust and check: it runs anywhere through Docker, every change is tested automatically on GitHub, and its accuracy, cost and speed are measured and published.
+
+## Docker: the same setup on any computer
+
+**Docker** packages an application together with everything it needs (the right Python, libraries, data and start-up commands) into an **image**. Running an image gives a **container**: an isolated mini-computer that behaves the same on your laptop, a server or a cloud host. This removes "it works on my machine" problems.
+
+### scripts/make_tpch.py
+
+The 270 MB TPC-H file is not stored in git (too big), so anywhere else needs a way to recreate it. This script uses DuckDB's built-in TPC-H generator: `INSTALL tpch`, `LOAD tpch`, then `CALL dbgen(sf=1)`. Scale factor 1 gives exactly the same data as your local file (6,001,215 line items), so all trusted answers stay correct. It skips the work if the file already exists, unless you pass `--force`. Docker builds and CI both use it.
+
+### Dockerfile
+
+The recipe for the app image, read top to bottom:
+
+- `FROM python:3.11-slim`: start from a small official Python image.
+- `ENV ... T2S_HOME=/app`: settings for Python (no `.pyc` files, unbuffered logs) and the project folder.
+- Copy `pyproject.toml`, `README.md` and `src`, then `pip install -e .`. Dependencies are installed before the rest of the files are copied, because Docker caches each step: changing a YAML file later does not force a slow reinstall.
+- Copy `config`, `golden`, `evals`, `scripts` and `docker`.
+- `RUN python scripts/make_tpch.py`: build the TPC-H data inside the image. The `sed` command removes Windows line endings from the start script, which would otherwise break it on Linux.
+- Create a non-root user `app` and switch to it. If someone ever broke in through the app, they would not be an administrator inside the container. Only `metrics/` and `reports/` are writable.
+- Default settings for the container: listen on all addresses (`0.0.0.0`, needed inside a container), use Ollama at `http://ollama:11434` (the Ollama container's name in docker-compose).
+- `EXPOSE 8000 8501 8765`: the API, web page and MCP ports.
+- `HEALTHCHECK`: every 30 seconds Docker calls `/health`; if it stops answering, the container is marked unhealthy and can be restarted.
+- `CMD`: run `docker/start.sh`.
+
+### docker/start.sh
+
+Starts three servers in the background: the API (uvicorn), the MCP server over HTTP (only if `MCP_API_KEY` is set, because inside a container it is reachable from outside) and Streamlit. `wait -n` waits until any one of them stops, and then the script exits with an error, so Docker's restart policy brings the whole container back instead of leaving it half-working.
+
+### docker-compose.yml
+
+**Docker Compose** starts several containers that work together, from one file, with `docker compose up -d`:
+
+- `ollama`: the official Ollama image. Models are stored in a named **volume** (`ollama`), so they survive restarts and are downloaded only once.
+- `ollama-pull`: a one-time helper that downloads the model (`qwen2.5:7b` by default, or `LLM_MODEL` from `.env`) and exits.
+- `app`: built from our Dockerfile. It reads your `.env` if present, points at the `ollama` container, publishes ports 8000, 8501 and 8765, mounts `data/bird` read-only (`:ro`) so the BIRD databases can be used without copying 1.4 GB into the image, and keeps metrics in a volume.
+
+Containers in one compose file can reach each other by service name, which is why the app uses `http://ollama:11434`.
+
+### .dockerignore and .gitattributes
+
+`.dockerignore` keeps `data/`, `.env`, `.git`, reports and caches out of the image: smaller, faster builds, and no secrets baked in. `.gitattributes` makes git always store shell scripts and Dockerfiles with Linux line endings, and treat the PDF as binary.
+
+## A free public demo on Hugging Face Spaces
+
+**Hugging Face Spaces** hosts demo apps for free. A "Docker Space" builds and runs any Dockerfile, with 2 CPUs and 16 GB of memory on the free tier, enough to run a small local model. Spaces expose a single public port (7860) and run containers as user 1000, which shapes the design below.
+
+### deploy/huggingface/Dockerfile
+
+An all-in-one image, because a Space runs one container:
+
+- Starts from the official `ollama/ollama` image (Ubuntu with Ollama installed), then adds Python in a virtual environment (`/opt/venv`) and nginx.
+- Creates the user with id 1000 that Spaces require.
+- Installs the project and builds TPC-H, as in the main Dockerfile.
+- **Bakes the model into the image**: during the build it starts Ollama briefly and pulls `qwen2.5-coder:1.5b` (about 1 GB). The Space then starts without a download. A 1.5-billion-parameter model is used instead of the 7-billion one because the free Space has only 2 CPUs: it answers in tens of seconds rather than minutes, at some cost in accuracy.
+- Sets `RATE_LIMIT_PER_MINUTE=10` so one visitor cannot keep the shared CPU busy, and `DEFAULT_DB=tpch` (the BIRD files are too big to ship).
+- `ENTRYPOINT []` clears the Ollama image's default command so our start script runs instead.
+
+### deploy/huggingface/start.sh and nginx.conf
+
+The start script launches Ollama (waiting until it answers), the API (with `--root-path /api`, so its docs know they live under `/api`), the MCP server if `MCP_API_KEY` is set, and Streamlit, all on local-only addresses. Then it starts **nginx**, a web server used here as a **reverse proxy**: it is the only thing listening on the public port and forwards each request to the right local server:
+
+- `/api/...` goes to FastAPI (so `/api/docs` is the clickable API page);
+- `/mcp` goes to the MCP server, passing the `Authorization` header through;
+- everything else goes to Streamlit, with the "Upgrade" headers that Streamlit's live connection (a websocket) needs.
+
+The config writes its temporary files to `/tmp` because nginx is not running as an administrator.
+
+### deploy/huggingface/README.md
+
+A Space's README starts with a YAML block that Hugging Face reads: the title, `sdk: docker` and `app_port: 7860`. The rest is the text visitors see.
+
+### .github/workflows/deploy-hf.yml
+
+Publishes the Space automatically. It runs when you click "Run workflow" on GitHub, and on every push to `main` once the `HF_SPACE` variable is set. It assembles a folder with only what the Space needs (code, config, trusted queries, scripts and the Space's Dockerfile and README at the top level) and `git push`es it to the Space with the `HF_TOKEN` secret. Hugging Face then builds and starts it. The token is stored as a GitHub **secret**, so it never appears in the code or the logs.
+
+## Continuous integration with GitHub Actions
+
+**Continuous integration (CI)** means every change is tested automatically on a fresh machine. **GitHub Actions** runs the steps listed in YAML files under `.github/workflows/` on GitHub's computers whenever you push. A red cross or green tick appears next to each commit.
+
+### .github/workflows/ci.yml
+
+Runs on every push to `main`, every pull request, and by hand. `concurrency` cancels an older run when a newer push arrives. Three **jobs** run on fresh Ubuntu machines:
+
+1. **test**
+   - Installs Python 3.11 and the project (with pip's download cache).
+   - Restores `data/tpch.duckdb` from the Actions cache, or builds it with `make_tpch.py` the first time. The cache key includes a hash of the script, so changing the script rebuilds the data.
+   - Runs all unit tests (`-rs` lists which BIRD tests were skipped and why).
+   - Runs every trusted TPC-H query with `--check-gold --min-accuracy 1.0`: if any trusted query stops working, CI fails.
+2. **docker**: builds both images (the app image and the all-in-one Space image) without publishing them, so a broken Dockerfile is caught before deployment. Build layers are cached between runs.
+3. **eval**: a small **real** eval, with no API key and no cost:
+   - Installs Ollama on the CI machine and starts it, restoring the model from cache when possible.
+   - Pulls a tiny model (`qwen2.5-coder:1.5b` by default; another can be chosen when running by hand).
+   - Runs 6 TPC-H questions with `--min-accuracy 0.4`, a deliberately low quality gate for a tiny model on a shared CPU. It catches serious breakage, such as a prompt change that makes the model stop writing SQL, without failing on normal small-model mistakes.
+   - Shows the report on the run page and uploads the report files.
+
+**Why test and eval separately:** unit tests check that the code does what it should, fast and with certainty. Evals check how well the model and prompts work together, which is slower and has some randomness. Both matter.
+
+## Published results
+
+The numbers below come from the eval runner (Part 3) on Sangram's computer on 21 December 2026, using `qwen2.5:7b` through Ollama on the processor only. Every question was graded by running the agent's SQL and the trusted SQL and comparing the rows. Copies of the full reports are in `docs/results/`.
+
+| Benchmark | Questions | Execution accuracy | Cost per query | Avg latency | p95 latency |
+|---|---:|---:|---:|---:|---:|
+| TPC-H (trusted set) | 26 | **76.9%** | $0 | 92 s | 190 s |
+| BIRD dev, random sample (seed 42) | 50 | **60.0%** | $0 | 146 s | 602 s |
+
+**What the numbers say:**
+
+- **Accuracy falls with difficulty.** TPC-H: 100% simple, 82% moderate, 33% challenging. BIRD: 65% simple, 64% moderate, 20% challenging. Challenging questions need several joins, ratios or nested queries, where a small model slips.
+- **Most misses are wrong answers, not crashes.** On BIRD, 16 of the 20 misses ran fine but returned different rows, 3 were the model taking longer than the 10-minute limit on the processor, and 1 used a column that does not exist. The guard and the read-only connections blocked nothing because the model never tried to change data.
+- **Retries help a little.** The average question needed 1.04 attempts on BIRD and 1.19 on TPC-H; the retry loop fixed SQL errors by sending the database error back to the model.
+- **Cost per query is zero** because the model runs locally. The same price table (config/model_prices.yaml) would show the cost of a cloud model on the same run.
+- **p95 latency is the honest speed number.** The average hides the slow tail: 1 in 20 BIRD questions took over 10 minutes, mostly the first question on each new database, when the model has to read a new schema.
+
+50 questions is still a small sample: each question moves the score by 2 points.
+
+# Part 7. Design decisions, trade-offs and next steps
 
 ## Decisions and why
 
@@ -551,19 +678,21 @@ Claude will call `list_tables`, `describe_table` and `run_sql` itself. The `ask`
 - **Show the SQL, always.** Trust comes from being checkable.
 - **Metrics on every question.** Accuracy, cost, latency and failure types turn "it seems fine" into numbers you can improve.
 - **No leakage in evals.** The graded question is always hidden from the model.
+- **Free by default, everywhere.** The local model, the CI eval and the Hugging Face Space all run without an API key, so anyone can try the project and every check runs without a bill.
 
 ## Known limitations
 
 - The verifier only checks questions that closely match a trusted one; everything else is honestly marked "unverified".
 - Very large schemas would make prompts long; a schema-selection step (pick only relevant tables) would help.
 - Two BIRD trusted queries (518 and 701) take over 60 seconds and are skipped in evals.
-- The local model on CPU is slow: about 4.6 minutes for the first question and under a minute for later ones on the same database. A graphics card or a cloud model is much faster.
+- The local model on CPU is slow: 92 seconds on average for TPC-H and 146 seconds for BIRD, with a p95 of 3 to 10 minutes. A graphics card or a cloud model is much faster.
+- The free Hugging Face Space uses an even smaller model (1.5B) to fit its 2 processors, so it is a demo, not a benchmark.
 
 ## Ideas for next steps
 
 1. Pull `qwen2.5-coder:7b` and compare it with `qwen2.5:7b` on the same eval.
-2. Run a 50-question BIRD sample to get a leaderboard-comparable score.
+2. Grow the BIRD sample from 50 questions to the full 1,534 on a faster machine or a cloud model.
 3. Add more TPC-H trusted questions from questions people actually ask.
 4. Add schema selection for databases with many tables.
 5. Add a "self-consistency" step: generate several SQL candidates and pick the result most of them agree on.
-6. Deploy the API and the HTTP MCP server with API keys when the site goes live.
+6. Move the public demo to a paid Space with a graphics card, or point it at a cloud model, so answers take seconds instead of minutes.
