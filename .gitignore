@@ -1,11 +1,11 @@
 # Data (large, already on disk)
-data/
+/data/
 # Secrets
 .env
 # App state and outputs
-metrics/
-reports/*
-!reports/.gitkeep
+/metrics/
+/reports/*
+!/reports/.gitkeep
 # Python
 __pycache__/
 *.py[cod]
