@@ -58,7 +58,8 @@ def select_queries(args) -> list[GoldenQuery]:
     if args.limit and len(qs) > args.limit:
         rng = random.Random(args.seed)
         qs = rng.sample(qs, args.limit)
-        qs.sort(key=lambda q: q.id)
+    # Group by database: a local model can reuse the cached schema part of the prompt.
+    qs.sort(key=lambda q: (q.db_id, q.id))
     return qs
 
 
@@ -264,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     items: list[EvalItem] = []
     t0 = time.time()
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        futures = {pool.submit(eval_one, agent, q, args): q for q in qs}
+        futures = {pool.submit(eval_one, agent, q, args): q for q in qs}  # submitted in db order
         for n, fut in enumerate(as_completed(futures), 1):
             q = futures[fut]
             try:
