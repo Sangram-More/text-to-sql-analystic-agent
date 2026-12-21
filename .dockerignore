@@ -1,0 +1,10 @@
+data/
+metrics/
+reports/
+docs/
+.git/
+.github/
+.env
+**/__pycache__/
+**/*.egg-info/
+.pytest_cache/

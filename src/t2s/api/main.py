@@ -4,9 +4,11 @@ Run:  uvicorn t2s.api.main:app --reload     (docs at http://127.0.0.1:8000/docs)
 """
 from __future__ import annotations
 
+import threading
 import time
+from collections import defaultdict, deque
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -31,6 +33,27 @@ def require_key(x_api_key: str | None = Header(default=None)):
     key = get_settings().api_key
     if key and x_api_key != key:
         raise HTTPException(status_code=401, detail="Missing or wrong X-API-Key header.")
+
+
+_hits: dict[str, deque] = defaultdict(deque)
+_hits_lock = threading.Lock()
+
+
+def rate_limit(request: Request):
+    """Simple per-client limit for a public demo. Off unless RATE_LIMIT_PER_MINUTE is set."""
+    limit = get_settings().rate_limit_per_minute
+    if not limit:
+        return
+    fwd = request.headers.get("x-forwarded-for", "")
+    client = fwd.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+    now = time.time()
+    with _hits_lock:
+        q = _hits[client]
+        while q and now - q[0] > 60:
+            q.popleft()
+        if len(q) >= limit:
+            raise HTTPException(429, f"Too many requests: limit is {limit} per minute.")
+        q.append(now)
 
 
 # ---------------------------------------------------------------- models
@@ -100,7 +123,7 @@ def schema(db_id: str | None = Query(None), samples: bool = True):
     }
 
 
-@app.post("/ask", dependencies=[Depends(require_key)])
+@app.post("/ask", dependencies=[Depends(require_key), Depends(rate_limit)])
 async def ask(req: AskRequest):
     agent = get_agent()
     try:
@@ -120,7 +143,7 @@ async def ask(req: AskRequest):
     return r.to_dict()
 
 
-@app.post("/sql", dependencies=[Depends(require_key)])
+@app.post("/sql", dependencies=[Depends(require_key), Depends(rate_limit)])
 async def run_sql(req: SQLRequest):
     """Run one SQL query through the same guard and read-only connection the agent uses."""
     try:

@@ -55,3 +55,14 @@ def test_api_key(client, monkeypatch):
     monkeypatch.setattr(get_settings(), "api_key", "secret")
     assert client.get("/databases").status_code == 401
     assert client.get("/databases", headers={"X-API-Key": "secret"}).status_code == 200
+
+
+def test_rate_limit(client, monkeypatch):
+    from t2s.api import main
+    from t2s.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "rate_limit_per_minute", 2)
+    main._hits.clear()
+    codes = [client.post("/sql", json={"sql": "SELECT 1"}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    main._hits.clear()

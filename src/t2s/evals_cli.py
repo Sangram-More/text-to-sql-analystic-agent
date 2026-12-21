@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import sys
 import time
@@ -242,6 +243,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timeout", type=float, default=60.0, help="seconds per trusted query")
     ap.add_argument("--check-gold", action="store_true", help="only run the trusted SQL; no LLM, no cost")
     ap.add_argument("--no-record", dest="record", action="store_false", help="don't write to the metrics store")
+    ap.add_argument("--min-accuracy", type=float, default=None,
+                    help="exit with code 1 if accuracy is below this (0-1); used by CI as a quality gate")
     args = ap.parse_args(argv)
 
     s = get_settings()
@@ -298,6 +301,14 @@ def main(argv: list[str] | None = None) -> int:
         f"| cost ${summary['total_cost_usd']:.4f} | {time.time() - t0:.0f}s"
     )
     print(f"Report: {md_path}\nData:   {json_path}")
+    summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_file:  # show the report on the GitHub Actions run page
+        with open(summary_file, "a", encoding="utf-8") as fh:
+            fh.write(md_path.read_text(encoding="utf-8") + "\n")
+    acc = summary["execution_accuracy"]
+    if args.min_accuracy is not None and (acc is None or acc < args.min_accuracy):
+        print(f"FAILED quality gate: accuracy {_pct(acc)} is below {_pct(args.min_accuracy)}")
+        return 1
     return 0
 
 

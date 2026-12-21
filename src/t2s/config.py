@@ -5,12 +5,15 @@ SDK from its usual environment variable (ANTHROPIC_API_KEY, OPENAI_API_KEY, ...)
 """
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# The project folder (where data/, golden/ and config/ live). T2S_HOME overrides it,
+# e.g. when the package is installed normally rather than with `pip install -e .`.
+PROJECT_ROOT = Path(os.environ.get("T2S_HOME") or Path(__file__).resolve().parents[2])
 
 
 class Settings(BaseSettings):
@@ -54,6 +57,7 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     api_key: str | None = None  # if set, FastAPI requires header X-API-Key
+    rate_limit_per_minute: int = 0  # /ask and /sql requests per client per minute; 0 = no limit
     mcp_host: str = "127.0.0.1"
     mcp_port: int = 8765
     mcp_api_key: str | None = None  # if set, HTTP MCP requires "Authorization: Bearer <key>"

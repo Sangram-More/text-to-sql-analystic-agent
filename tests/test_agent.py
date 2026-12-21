@@ -1,4 +1,4 @@
-from conftest import sql_reply
+from conftest import requires_bird, sql_reply
 
 from t2s.llm.base import LLMRefusal
 from t2s.llm.fake import FakeProvider
@@ -76,6 +76,7 @@ def test_golden_examples_are_in_prompt_and_can_be_excluded(make_agent):
     assert "top 10 customers" not in messages[0]["content"]
 
 
+@requires_bird
 def test_bird_database_question(make_agent):
     agent = make_agent([sql_reply("SELECT COUNT(*) FROM superhero"), "750 heroes"])
     r = agent.ask("How many superheroes are there?", "superhero")

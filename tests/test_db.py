@@ -1,4 +1,3 @@
-import duckdb
 import pytest
 
 from t2s.db.base import QueryError
@@ -12,6 +11,8 @@ def tpch():
 
 @pytest.fixture(scope="module")
 def schools():
+    if not __import__('conftest').HAS_BIRD:
+        pytest.skip('BIRD dev set not downloaded')
     return get_database("california_schools")
 
 

@@ -1,0 +1,44 @@
+# Local or single-server deployment:  docker compose up -d
+#   Web page  http://localhost:8501
+#   API       http://localhost:8000/docs
+#   MCP       http://localhost:8765/mcp   (set MCP_API_KEY in .env to turn it on)
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+
+  # One-shot: download the model into the shared volume, then exit.
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on: [ollama]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c", "sleep 3 && ollama pull ${LLM_MODEL:-qwen2.5:7b}"]
+    restart: "no"
+
+  app:
+    build: .
+    depends_on: [ollama]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:7b}
+      LLM_BASE_URL: http://ollama:11434
+      UI_API_URL: http://127.0.0.1:8000
+    ports:
+      - "8000:8000"
+      - "8501:8501"
+      - "8765:8765"
+    volumes:
+      # Optional: the BIRD databases, read-only. Leave data/bird empty to serve TPC-H only.
+      - ./data/bird:/app/data/bird:ro
+      - metrics:/app/metrics
+    restart: unless-stopped
+
+volumes:
+  ollama:
+  metrics:

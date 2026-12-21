@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+from conftest import requires_bird
+
 from t2s.golden.retriever import GoldenRetriever, text_similarity
 from t2s.golden.store import get_golden_store
 from t2s.verify.verifier import bird_match, results_match
@@ -22,7 +24,8 @@ def test_bird_match_is_set_equality():
 
 def test_golden_store_loaded():
     gs = get_golden_store()
-    assert len(gs.filter(source="bird")) == 1534
+    if __import__('conftest').HAS_BIRD:
+        assert len(gs.filter(source="bird")) == 1534
     assert len(gs.filter(source="custom")) >= 20
     assert len({q.id for q in gs.queries}) == len(gs.queries)
 

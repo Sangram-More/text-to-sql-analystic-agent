@@ -1,0 +1,139 @@
+name: CI
+
+# Runs on every push and pull request:
+#   test   - the unit tests and a free check that every trusted TPC-H query runs
+#   docker - builds the Docker image, to catch a broken Dockerfile early
+#   eval   - a small real eval with a tiny local model through Ollama (no API key, no cost)
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Ollama model for the eval"
+        default: "qwen2.5-coder:1.5b"
+      min_accuracy:
+        description: "Fail the eval below this accuracy (0-1)"
+        default: "0.4"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install
+        run: pip install -e .[dev]
+
+      - name: Cache TPC-H data
+        id: tpch
+        uses: actions/cache@v4
+        with:
+          path: data/tpch.duckdb
+          key: tpch-sf1-${{ hashFiles('scripts/make_tpch.py') }}
+
+      - name: Build TPC-H data
+        if: steps.tpch.outputs.cache-hit != 'true'
+        run: python scripts/make_tpch.py
+
+      - name: Unit tests
+        run: python -m pytest -rs
+
+      - name: Check every trusted TPC-H query runs
+        run: python evals/run_evals.py --suite tpch --check-gold --no-record --min-accuracy 1.0
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: t2s:ci
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,mode=max,scope=app
+      - name: Build Hugging Face Space image (all-in-one, with Ollama)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/huggingface/Dockerfile
+          push: false
+          tags: t2s-space:ci
+          cache-from: type=gha,scope=space
+          cache-to: type=gha,mode=max,scope=space
+
+  eval:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      LLM_PROVIDER: ollama
+      LLM_MODEL: ${{ github.event.inputs.model || 'qwen2.5-coder:1.5b' }}
+      OLLAMA_NUM_CTX: "8192"
+      OLLAMA_MODELS: /home/runner/.ollama/models
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install
+        run: pip install -e .[dev]
+
+      - name: Restore TPC-H data
+        id: tpch
+        uses: actions/cache@v4
+        with:
+          path: data/tpch.duckdb
+          key: tpch-sf1-${{ hashFiles('scripts/make_tpch.py') }}
+
+      - name: Build TPC-H data
+        if: steps.tpch.outputs.cache-hit != 'true'
+        run: python scripts/make_tpch.py
+
+      - name: Cache Ollama model
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.ollama/models
+          key: ollama-${{ env.LLM_MODEL }}
+
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          nohup ollama serve > /tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/tags && break; sleep 1; done
+          ollama pull "$LLM_MODEL"
+
+      - name: Small eval (6 TPC-H questions)
+        run: >
+          python evals/run_evals.py --suite tpch --workers 1
+          --ids tpch-001,tpch-003,tpch-005,tpch-008,tpch-012,tpch-015
+          --min-accuracy ${{ github.event.inputs.min_accuracy || '0.4' }}
+
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: reports/*
