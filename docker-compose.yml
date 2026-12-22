@@ -15,7 +15,7 @@ services:
     depends_on: [ollama]
     environment:
       OLLAMA_HOST: http://ollama:11434
-    entrypoint: ["/bin/sh", "-c", "sleep 3 && ollama pull ${LLM_MODEL:-qwen2.5:7b}"]
+    entrypoint: ["/bin/sh", "-c", "sleep 3 && ollama pull ${LLM_MODEL:-qwen2.5-coder:7b}"]
     restart: "no"
 
   app:
@@ -26,7 +26,7 @@ services:
         required: false
     environment:
       LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
-      LLM_MODEL: ${LLM_MODEL:-qwen2.5:7b}
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5-coder:7b}
       LLM_BASE_URL: http://ollama:11434
       UI_API_URL: http://127.0.0.1:8000
     ports:

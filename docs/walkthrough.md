@@ -86,7 +86,7 @@ The most important design rule: **the web API and the MCP server both call the s
 Let's follow the question "How many orders were placed in 1995?" on the `tpch` database.
 
 1. **It arrives.** The web page sends it to FastAPI at `POST /ask`, or Claude Desktop calls the MCP tool `ask`. Both call `Agent.ask()` in `agent/orchestrator.py`.
-2. **Pick the model and database.** `get_provider()` returns the configured LLM adapter (for example Ollama with `qwen2.5:7b`). `get_database("tpch")` returns the read-only DuckDB connection.
+2. **Pick the model and database.** `get_provider()` returns the configured LLM adapter (for example Ollama with `qwen2.5-coder:7b`). `get_database("tpch")` returns the read-only DuckDB connection.
 3. **Build the schema context.** `build_schema_context()` lists every table with its columns, types, keys, three sample values per column and a short note from `golden/schema_notes.yaml`, for example "o_orderdate: the date of the order".
 4. **Find similar trusted questions.** The golden retriever scores all 26 TPC-H trusted questions against the new one and picks the top 3, for example "How many orders were placed in 1995?" (an exact match) and two others.
 5. **Ask the model for SQL.** The prompt is the rules plus the schema (the "system" message) and the examples plus the question (the "user" message). The model replies with SQL inside a ```sql block, and `extract_sql()` pulls it out.
@@ -115,7 +115,7 @@ This is the project's "ID card" for Python. It says the package is called `t2s` 
 
 ### .env.example and .env
 
-Settings that change between machines live in environment variables, collected in a `.env` file. `.env.example` lists every option with comments and is safe to commit. `.env` is your personal copy and is never committed (it may hold API keys). On this machine `.env` sets `LLM_PROVIDER=ollama` and `LLM_MODEL=qwen2.5:7b`.
+Settings that change between machines live in environment variables, collected in a `.env` file. `.env.example` lists every option with comments and is safe to commit. `.env` is your personal copy and is never committed (it may hold API keys). On this machine `.env` sets `LLM_PROVIDER=ollama` and `LLM_MODEL=qwen2.5-coder:7b`.
 
 **Why:** keeping secrets and machine-specific values out of the code is a basic security and portability rule. Anyone can clone the project and supply their own values.
 
@@ -171,7 +171,7 @@ This guide (`walkthrough.md`), the script that turns it into a PDF (`build_walkt
 **Purpose:** one `Settings` object that every module reads, instead of scattered constants.
 
 - `PROJECT_ROOT` is computed from this file's location (two folders up), so paths like `data/tpch.duckdb` work no matter which folder you start Python from. The environment variable `T2S_HOME` can override it; the Docker images set it to `/app`.
-- `class Settings(BaseSettings)` uses **pydantic-settings**. Each attribute has a type and a default. When created, it reads matching environment variables and the `.env` file automatically: `LLM_MODEL=qwen2.5:7b` in `.env` fills `llm_model`. Types are checked, so `MAX_ROWS=abc` fails loudly at startup instead of causing a strange error later.
+- `class Settings(BaseSettings)` uses **pydantic-settings**. Each attribute has a type and a default. When created, it reads matching environment variables and the `.env` file automatically: `LLM_MODEL=qwen2.5-coder:7b` in `.env` fills `llm_model`. Types are checked, so `MAX_ROWS=abc` fails loudly at startup instead of causing a strange error later.
 - The groups:
   - **LLM provider layer**: `llm_provider`, `llm_model`, `llm_effort` (how hard Claude thinks), `llm_max_tokens`, `llm_base_url`, `anthropic_fallbacks`, `ollama_num_ctx`.
   - **Data**: paths to TPC-H and BIRD, the default database and an optional Postgres address.
@@ -521,11 +521,11 @@ python evals/run_evals.py --suite all --check-gold      # free check of trusted 
 
 ## The local model
 
-`.env` points at Ollama with `qwen2.5:7b`, which was already installed. It is free and private (nothing leaves your computer), but slow on a computer without a graphics card, because the processor has to read the whole prompt (about 3,000 tokens of schema and examples). Ollama must be running.
+`.env` points at Ollama with `qwen2.5-coder:7b`, a free model trained for code. The first runs used the general `qwen2.5:7b`; the coder model replaced it on 22 December 2026 because small general models often write SQL that runs but has a subtle mistake, such as a missing join condition. It is free and private (nothing leaves your computer), but slow on a computer without a graphics card, because the processor has to read the whole prompt (about 3,000 tokens of schema and examples). Ollama must be running.
 
 The first test run on 20 December 2026 used 6 TPC-H questions (3 simple, 3 moderate). All 6 matched the trusted answers (100% execution accuracy), at zero cost and with no retries needed. The first question took about 4.6 minutes; the rest took under a minute each (87.7 seconds on average). The speed-up comes from Ollama reusing the schema part of the prompt, which is the same for every question on a database. That is why the schema goes in the system message (see llm/prompts.py). Six questions is a small sample; the larger runs in Part 6 (all 26 TPC-H questions and 50 BIRD questions) show where this model struggles.
 
-A model trained for code usually writes better SQL. `qwen2.5-coder:7b` is a good next step: `ollama pull qwen2.5-coder:7b` (about 4.7 GB), then set `LLM_MODEL=qwen2.5-coder:7b` in `.env`.
+To switch back or try another local model: `ollama pull <model>`, then set `LLM_MODEL=<model>` in `.env`.
 
 ## With Docker instead
 
@@ -583,7 +583,7 @@ Starts three servers in the background: the API (uvicorn), the MCP server over H
 **Docker Compose** starts several containers that work together, from one file, with `docker compose up -d`:
 
 - `ollama`: the official Ollama image. Models are stored in a named **volume** (`ollama`), so they survive restarts and are downloaded only once.
-- `ollama-pull`: a one-time helper that downloads the model (`qwen2.5:7b` by default, or `LLM_MODEL` from `.env`) and exits.
+- `ollama-pull`: a one-time helper that downloads the model (`qwen2.5-coder:7b` by default, or `LLM_MODEL` from `.env`) and exits.
 - `app`: built from our Dockerfile. It reads your `.env` if present, points at the `ollama` container, publishes ports 8000, 8501 and 8765, mounts `data/bird` read-only (`:ro`) so the BIRD databases can be used without copying 1.4 GB into the image, and keeps metrics in a volume.
 
 Containers in one compose file can reach each other by service name, which is why the app uses `http://ollama:11434`.
@@ -690,7 +690,7 @@ The numbers below come from the eval runner (Part 3) on Sangram's computer on 21
 
 ## Ideas for next steps
 
-1. Pull `qwen2.5-coder:7b` and compare it with `qwen2.5:7b` on the same eval.
+1. Rerun both benchmarks on `qwen2.5-coder:7b` and compare with the `qwen2.5:7b` numbers above.
 2. Grow the BIRD sample from 50 questions to the full 1,534 on a faster machine or a cloud model.
 3. Add more TPC-H trusted questions from questions people actually ask.
 4. Add schema selection for databases with many tables.

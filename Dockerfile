@@ -27,7 +27,7 @@ USER app
 
 ENV API_HOST=0.0.0.0 API_PORT=8000 MCP_HOST=0.0.0.0 MCP_PORT=8765 \
     UI_API_URL=http://127.0.0.1:8000 \
-    LLM_PROVIDER=ollama LLM_MODEL=qwen2.5:7b LLM_BASE_URL=http://ollama:11434
+    LLM_PROVIDER=ollama LLM_MODEL=qwen2.5-coder:7b LLM_BASE_URL=http://ollama:11434
 
 EXPOSE 8000 8501 8765
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \

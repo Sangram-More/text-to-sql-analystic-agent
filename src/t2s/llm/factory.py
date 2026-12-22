@@ -8,7 +8,7 @@ DEFAULT_MODELS = {
     "anthropic": "claude-opus-5-5",
     "openai": "gpt-5",
     "gemini": "gemini-2.5-pro",
-    "ollama": "qwen2.5:7b",
+    "ollama": "qwen2.5-coder:7b",
     "litellm": "anthropic/claude-opus-5-5",
 }
 

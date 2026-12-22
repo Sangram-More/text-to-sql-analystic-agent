@@ -42,8 +42,8 @@ ant auth login
 
 Or put `ANTHROPIC_API_KEY=...` in `.env`. For other providers see
 [Switching models](#switching-models). To run free on your own computer instead,
-install [Ollama](https://ollama.com), run `ollama pull qwen2.5:7b`, and set
-`LLM_PROVIDER=ollama` and `LLM_MODEL=qwen2.5:7b` in `.env`.
+install [Ollama](https://ollama.com), run `ollama pull qwen2.5-coder:7b`, and set
+`LLM_PROVIDER=ollama` and `LLM_MODEL=qwen2.5-coder:7b` in `.env`.
 
 Then start the pieces, each in its own terminal:
 
@@ -145,7 +145,7 @@ model or a graphics card the same questions take seconds. Change `LLM_PROVIDER` 
 docker compose up -d
 ```
 
-This starts Ollama, downloads the model once (`qwen2.5:7b`, or `LLM_MODEL` from
+This starts Ollama, downloads the model once (`qwen2.5-coder:7b`, or `LLM_MODEL` from
 `.env`) and starts the API (http://localhost:8000/docs), the web page
 (http://localhost:8501) and, if `MCP_API_KEY` is set, the MCP server
 (http://localhost:8765/mcp). The image builds its own TPC-H data. To include the
@@ -262,7 +262,7 @@ Change `.env`:
 | Claude (default) | `LLM_PROVIDER=anthropic`, `LLM_MODEL=claude-opus-5-5` | `ant auth login` or `ANTHROPIC_API_KEY` |
 | OpenAI | `LLM_PROVIDER=openai`, `LLM_MODEL=<model>` | `OPENAI_API_KEY`, `pip install -e .[openai]` |
 | Gemini | `LLM_PROVIDER=gemini`, `LLM_MODEL=<model>` | `GEMINI_API_KEY`, `pip install -e .[gemini]` |
-| Local, free | `LLM_PROVIDER=ollama`, `LLM_MODEL=qwen2.5:7b` | Ollama running locally; `OLLAMA_NUM_CTX` sets the context window (default 16384) |
+| Local, free | `LLM_PROVIDER=ollama`, `LLM_MODEL=qwen2.5-coder:7b` | Ollama running locally; `OLLAMA_NUM_CTX` sets the context window (default 16384) |
 | 100+ others | `LLM_PROVIDER=litellm`, `LLM_MODEL=groq/...` | that provider's key, `pip install -e .[litellm]` |
 
 A request can also pick its own model (`provider` and `model` fields on `/ask`,
