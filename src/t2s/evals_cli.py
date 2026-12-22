@@ -147,6 +147,17 @@ def summarize(items: list[EvalItem]) -> dict:
     }
 
 
+def _examples_note(n: int | None) -> str:
+    if n is None:
+        from t2s.config import get_settings
+
+        n = get_settings().num_examples
+    if n == 0:
+        return " Zero-shot: no trusted examples in the prompt."
+    return (f" Up to {n} trusted examples per question, retrieved from other questions on the same database"
+            " (the graded question is always excluded).")
+
+
 def write_reports(run_id, args, model_label, summary, items, out_dir: Path) -> tuple[Path, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -177,7 +188,8 @@ def write_reports(run_id, args, model_label, summary, items, out_dir: Path) -> t
         f"# Eval report: {args.suite} with {model_label}",
         "",
         f"Run `{run_id}`, {payload['created']}. Hints {'on' if args.evidence else 'off'}."
-        + (" Trusted-SQL check only (no model)." if args.check_gold else ""),
+        + (" Trusted-SQL check only (no model)." if args.check_gold else "")
+        + ("" if args.check_gold else _examples_note(getattr(args, "examples", None))),
         "",
         "| Metric | Value |",
         "|---|---|",
@@ -239,6 +251,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--provider", help="override LLM_PROVIDER")
     ap.add_argument("--model", help="override LLM_MODEL")
     ap.add_argument("--no-evidence", dest="evidence", action="store_false", help="hide the hints (harder)")
+    ap.add_argument("--examples", type=int, default=None,
+                    help="trusted examples shown per question (default NUM_EXAMPLES; 0 = zero-shot). "
+                         "Examples are other trusted questions on the same database; the graded one is always excluded")
     ap.add_argument("--workers", type=int, default=4, help="questions run in parallel")
     ap.add_argument("--timeout", type=float, default=60.0, help="seconds per trusted query")
     ap.add_argument("--check-gold", action="store_true", help="only run the trusted SQL; no LLM, no cost")
@@ -260,6 +275,8 @@ def main(argv: list[str] | None = None) -> int:
         from t2s.llm.factory import get_provider
 
         agent = get_agent()
+        if args.examples is not None:
+            agent.settings.num_examples = args.examples
         llm = get_provider(args.provider, args.model)
         model_label = f"{llm.name}/{llm.model}"
     run_id = f"eval-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"

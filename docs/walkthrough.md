@@ -482,6 +482,7 @@ Streamlit turns files in `pages/` into extra pages. This one shows:
   4. Compares the results and sets `wrong_result` if they differ.
 - `summarize()`: accuracy overall, by difficulty and by database, failure counts, cost (total, average, p95), latency, tokens and average attempts.
 - `write_reports()`: a JSON file with every detail and a Markdown report with tables, the first failures with both SQL queries side by side, and the skipped questions.
+- `--examples N`: how many trusted examples go in each prompt (default from `NUM_EXAMPLES`, normally 3; `0` means zero-shot). The report states which setting was used, so a score is never read without knowing what the model could see.
 - `--min-accuracy`: a **quality gate**. If accuracy ends up below the number, the program exits with code 1, which marks a CI run as failed. On GitHub, the Markdown report is also written to the run's summary page (the `GITHUB_STEP_SUMMARY` file).
 - Questions are sorted by database before running, so a local model can keep reusing the cached schema part of the prompt instead of re-reading a different schema for every question.
 - `main()`: reads the command-line options (`argparse`), runs the questions in parallel threads (`ThreadPoolExecutor`), prints a line per question, records each in the metrics store with the run id, and prints where the reports are.
@@ -649,22 +650,29 @@ Runs on every push to `main`, every pull request, and by hand. `concurrency` can
 
 ## Published results
 
-The numbers below come from the eval runner (Part 3) on Sangram's computer on 21 December 2026, using `qwen2.5:7b` through Ollama on the processor only. Every question was graded by running the agent's SQL and the trusted SQL and comparing the rows. Copies of the full reports are in `docs/results/`.
+The numbers below come from the eval runner (Part 3) on Sangram's computer on 21 and 22 December 2026, using two free models through Ollama on the processor only. Both models answered exactly the same questions with the same prompts. Every question was graded by running the agent's SQL and the trusted SQL and comparing the rows. Copies of the full reports are in `docs/results/`.
 
-| Benchmark | Questions | Execution accuracy | Cost per query | Avg latency | p95 latency |
-|---|---:|---:|---:|---:|---:|
-| TPC-H (trusted set) | 26 | **76.9%** | $0 | 92 s | 190 s |
-| BIRD dev, random sample (seed 42) | 50 | **60.0%** | $0 | 146 s | 602 s |
+| Benchmark (same questions for both models) | Model | Execution accuracy | Simple / moderate / challenging | Avg latency | p95 latency | Cost |
+|---|---|---:|---|---:|---:|---:|
+| BIRD dev, 50 random questions (seed 42) | `qwen2.5:7b` | 60.0% | 65% / 64% / 20% | 146 s | 602 s | $0 |
+| BIRD dev, 50 random questions (seed 42) | `qwen2.5-coder:7b` | **80.0%** | 85% / 73% / 60% | 125 s | 442 s | $0 |
+| TPC-H trusted set, 26 questions | `qwen2.5:7b` | 76.9% | 100% / 82% / 33% | 92 s | 190 s | $0 |
+| TPC-H trusted set, 26 questions | `qwen2.5-coder:7b` | 76.9% | 100% / 91% / 17% | 66 s | 217 s | $0 |
 
 **What the numbers say:**
 
-- **Accuracy falls with difficulty.** TPC-H: 100% simple, 82% moderate, 33% challenging. BIRD: 65% simple, 64% moderate, 20% challenging. Challenging questions need several joins, ratios or nested queries, where a small model slips.
-- **Most misses are wrong answers, not crashes.** On BIRD, 16 of the 20 misses ran fine but returned different rows, 3 were the model taking longer than the 10-minute limit on the processor, and 1 used a column that does not exist. The guard and the read-only connections blocked nothing because the model never tried to change data.
-- **Retries help a little.** The average question needed 1.04 attempts on BIRD and 1.19 on TPC-H; the retry loop fixed SQL errors by sending the database error back to the model.
-- **Cost per query is zero** because the model runs locally. The same price table (config/model_prices.yaml) would show the cost of a cloud model on the same run.
-- **p95 latency is the honest speed number.** The average hides the slow tail: 1 in 20 BIRD questions took over 10 minutes, mostly the first question on each new database, when the model has to read a new schema.
+- **A model trained for code writes better SQL.** Swapping `qwen2.5:7b` for `qwen2.5-coder:7b` (a settings change, nothing else) raised BIRD from 60% to 80%, and challenging BIRD questions from 20% to 60%. TPC-H stayed at 76.9%: the coder model did better on moderate questions and worse on challenging ones. That is why the coder model is now the default.
+- **Accuracy falls with difficulty.** Challenging questions need several joins, ratios or nested queries, where a small model slips.
+- **Most misses are wrong answers, not crashes.** For the old model on BIRD, 16 of 20 misses ran fine but returned different rows. For the coder model, 7 of 10 did. The guard and the read-only connections never had to block anything: the models never tried to change data.
+- **Cost per query is zero** because the models run locally. The price table (config/model_prices.yaml) would show the cost of a cloud model on the same run.
+- **p95 latency is the honest speed number.** The average hides the slow tail, mostly the first question on each new database, when the model has to read a new schema.
+- **Small samples.** With 50 questions, each one moves the score by 2 points; with 26, by almost 4.
 
-50 questions is still a small sample: each question moves the score by 2 points.
+## How honest is the score?
+
+**What the model could see.** For each question the prompt holds the database schema, BIRD's hint for that question (BIRD's standard "with evidence" setting), and up to 3 trusted example questions with their SQL, picked by keyword search from the same database. The question being graded and its SQL are always removed from the examples; answers are checked only after the run (the verifier is switched off during evals), and a retry only sends back the database's own error message. But the BIRD examples come from the BIRD dev set itself, and dev has near-twin questions on the same database (for example "how many drivers finished" next to "how many drivers did not finish" on the same date). In this sample 3 questions had an example over 90% similar in wording, and 4 had an example whose SQL returns the same rows; all 7 were answered correctly. So these BIRD scores are **not comparable to the official BIRD leaderboard**, which uses no examples from dev. They are a fair comparison between the two models, which saw the same prompts. For a clean score, run zero-shot with `--examples 0`. The TPC-H examples come from this project's own trusted set; none returns the same rows as the question being graded.
+
+This matters because a score is only useful if it measures what it claims. The project's guard against the worst kind of leak (showing the model the answer it is graded on) is the `exclude_golden_ids` argument in `eval_one()`. The subtler leak (similar questions from the same test set) is why the eval runner has an `--examples` option: `--examples 0` removes all examples and gives a zero-shot score that can be compared with published results.
 
 # Part 7. Design decisions, trade-offs and next steps
 
@@ -690,7 +698,7 @@ The numbers below come from the eval runner (Part 3) on Sangram's computer on 21
 
 ## Ideas for next steps
 
-1. Rerun both benchmarks on `qwen2.5-coder:7b` and compare with the `qwen2.5:7b` numbers above.
+1. Run BIRD zero-shot (`--examples 0`) to get a score comparable with the official leaderboard.
 2. Grow the BIRD sample from 50 questions to the full 1,534 on a faster machine or a cloud model.
 3. Add more TPC-H trusted questions from questions people actually ask.
 4. Add schema selection for databases with many tables.

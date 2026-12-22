@@ -117,27 +117,48 @@ than 60 seconds and are skipped.
 
 ## Results
 
-Measured on 21 December 2026 with the free local model `qwen2.5:7b` (Ollama, CPU only,
-no graphics card), hints on, one question at a time:
+Measured on 21 and 22 December 2026 with free local models (Ollama, CPU only, no graphics
+card), hints on, one question at a time:
 
-| Benchmark | Questions | Execution accuracy | Cost per query | Avg latency | p95 latency |
-|---|---:|---:|---:|---:|---:|
-| TPC-H (trusted set) | 26 | **76.9%** | $0 | 92 s | 190 s |
-| BIRD dev, random sample (seed 42) | 50 | **60.0%** | $0 | 146 s | 602 s |
+| Benchmark (same questions for both models) | Model | Execution accuracy | Simple / moderate / challenging | Avg latency | p95 latency | Cost |
+|---|---|---:|---|---:|---:|---:|
+| BIRD dev, 50 random questions (seed 42) | `qwen2.5:7b` | 60.0% | 65% / 64% / 20% | 146 s | 602 s | $0 |
+| BIRD dev, 50 random questions (seed 42) | `qwen2.5-coder:7b` | **80.0%** | 85% / 73% / 60% | 125 s | 442 s | $0 |
+| TPC-H trusted set, 26 questions | `qwen2.5:7b` | 76.9% | 100% / 82% / 33% | 92 s | 190 s | $0 |
+| TPC-H trusted set, 26 questions | `qwen2.5-coder:7b` | 76.9% | 100% / 91% / 17% | 66 s | 217 s | $0 |
 
-By difficulty, TPC-H scored 100% on simple, 82% on moderate and 33% on challenging
-questions; BIRD scored 65%, 64% and 20%. On BIRD, 16 misses were wrong results, 3 were
-the model timing out on the CPU and 1 was a SQL error. Full reports, with every failed
-question and its SQL: [docs/results/](docs/results/). Reproduce with:
+Switching to the code-trained `qwen2.5-coder:7b` (now the default) raised BIRD accuracy
+from 60% to 80% and cut the slowest answers by a quarter; TPC-H stayed at 76.9%. With
+50 questions, each question moves the score by 2 points, so treat the numbers as rough.
+Full reports, with every failed question and its SQL: [docs/results/](docs/results/).
+The coder BIRD run was interrupted after 31 questions and finished with `--ids`; its
+report merges the two parts.
+
+**What the model could see.** For each question the prompt holds the database schema, BIRD's
+hint for that question (BIRD's standard "with evidence" setting), and up to 3 trusted
+example questions with their SQL, picked by keyword search from the same database. The
+question being graded and its SQL are always removed from the examples; answers are
+checked only after the run (the verifier is switched off during evals), and a retry only
+sends back the database's own error message. But the BIRD examples come from the BIRD
+dev set itself, and dev has near-twin questions on the same database (for example "how
+many drivers finished" next to "how many drivers did not finish" on the same date). In
+this sample 3 questions had an example over 90% similar in wording, and 4 had an example
+whose SQL returns the same rows; all 7 were answered correctly. So these BIRD scores are
+**not comparable to the official BIRD leaderboard**, which uses no examples from dev.
+They are a fair comparison between the two models, which saw the same prompts. For a
+clean score, run zero-shot with `--examples 0`. The TPC-H examples come from this
+project's own trusted set; none returns the same rows as the question being graded.
+
+Reproduce with:
 
 ```powershell
 python evals/run_evals.py --suite bird --limit 50 --seed 42 --workers 1
 python evals/run_evals.py --suite tpch --workers 1
+python evals/run_evals.py --suite bird --limit 50 --seed 42 --workers 1 --examples 0   # zero-shot
 ```
 
 Latency is high because a 7B model reads a 3,000-token prompt on a CPU; with a cloud
-model or a graphics card the same questions take seconds. Change `LLM_PROVIDER` and
-`LLM_MODEL` to compare models on the same questions.
+model or a graphics card the same questions take seconds.
 
 ## Run with Docker
 
